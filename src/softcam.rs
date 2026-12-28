@@ -11,6 +11,45 @@ type Delete = unsafe extern "C" fn(Handle);
 type Send = unsafe extern "C" fn(Handle, *const c_void);
 type IsConnected = unsafe extern "C" fn(Handle) -> bool;
 
+/// Compilación normal: la DLL está junto al ejecutable.
+#[cfg(not(feature = "embed"))]
+fn dll_path() -> Result<std::path::PathBuf, Box<dyn Error>> {
+    Ok(std::env::current_exe()?.with_file_name("softcam.dll"))
+}
+
+/// Un solo .exe: la primera vez copia la DLL a AppData y la registra.
+#[cfg(feature = "embed")]
+fn dll_path() -> Result<std::path::PathBuf, Box<dyn Error>> {
+    use std::os::windows::process::CommandExt;
+
+    const DLL: &[u8] = include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/dist/softcam.dll"));
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    // Pide permiso de administrador solo para regsvr32.
+    const REGISTER: &str = "$ErrorActionPreference = 'Stop'; \
+        $p = Start-Process regsvr32.exe -ArgumentList '/s', ([char]34 + $env:MICAMARA_DLL + [char]34) \
+        -Verb RunAs -Wait -PassThru; exit $p.ExitCode";
+
+    let dir = std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA").ok_or("falta LOCALAPPDATA")?)
+        .join("MiCamara");
+    let path = dir.join("softcam.dll");
+    if std::fs::read(&path).is_ok_and(|current| current == DLL) {
+        return Ok(path); // ya instalada
+    }
+    std::fs::create_dir_all(&dir)?;
+    std::fs::write(&path, DLL)?;
+    let status = std::process::Command::new("powershell.exe")
+        .args(["-NoProfile", "-Command", REGISTER])
+        .env("MICAMARA_DLL", &path)
+        .creation_flags(CREATE_NO_WINDOW)
+        .status()?;
+    if !status.success() {
+        // Se borra para volver a intentarlo la próxima vez.
+        let _ = std::fs::remove_file(&path);
+        return Err("no se pudo registrar la cámara: aceptá el permiso de administrador".into());
+    }
+    Ok(path)
+}
+
 pub struct Camera {
     handle: Handle,
     frame_len: usize,
@@ -23,8 +62,7 @@ pub struct Camera {
 
 impl Camera {
     pub fn new(width: i32, height: i32, fps: f32) -> Result<Self, Box<dyn Error>> {
-        // Se busca la DLL solo junto al ejecutable.
-        let dll = std::env::current_exe()?.with_file_name("softcam.dll");
+        let dll = dll_path()?;
 
         // SAFETY: las firmas coinciden con las declaradas en softcam.h.
         unsafe {
