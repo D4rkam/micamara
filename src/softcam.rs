@@ -32,8 +32,11 @@ fn dll_path() -> Result<std::path::PathBuf, Box<dyn Error>> {
     let dir = std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA").ok_or("falta LOCALAPPDATA")?)
         .join("MiCamara");
     let path = dir.join("softcam.dll");
-    if std::fs::read(&path).is_ok_and(|current| current == DLL) {
-        return Ok(path); // ya instalada
+    // No se compara el contenido: cada compilación cambia los bytes y la DLL
+    // puede estar en uso por Discord u otro programa. Si algún día cambia la
+    // versión de softcam, hay que cambiar también este nombre o carpeta.
+    if path.exists() {
+        return Ok(path);
     }
     std::fs::create_dir_all(&dir)?;
     std::fs::write(&path, DLL)?;
