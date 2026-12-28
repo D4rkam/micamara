@@ -1,0 +1,27 @@
+name: APK
+on:
+  release:
+    types: [published]
+permissions:
+  contents: write
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v6
+      - name: Compilar
+        working-directory: android
+        run: |
+          if [ -f gradlew ]; then bash gradlew assembleDebug; else gradle assembleDebug; fi
+      - name: Adjuntar a la release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          cp "$(find android -path '*outputs/apk/debug/*.apk' | head -n 1)" micamara.apk
+          gh release upload "$TAG" micamara.apk --clobber
