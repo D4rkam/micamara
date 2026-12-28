@@ -7,6 +7,77 @@ const CHUNK: usize = 1920; // 20 ms a 48 kHz, mono, 16 bits
 const IN_QUEUE: u32 = 0x10; // WHDR_INQUEUE
 const HDR: u32 = std::mem::size_of::<WAVEHDR>() as u32;
 
+/// Número del dispositivo "CABLE Input", si VB-CABLE está instalado.
+fn cable() -> Option<u32> {
+    (0..unsafe { waveOutGetNumDevs() }).find(|&id| {
+        let mut caps = WAVEOUTCAPSW::default();
+        let size = std::mem::size_of::<WAVEOUTCAPSW>() as u32;
+        if unsafe { waveOutGetDevCapsW(id as usize, &mut caps, size) } != 0 {
+            return false;
+        }
+        let name = caps.szPname;
+        String::from_utf16_lossy(&name).starts_with("CABLE Input")
+    })
+}
+
+#[cfg(not(feature = "embed"))]
+pub fn offer_install() {}
+
+/// Ofrece instalar VB-CABLE (incluido sin modificar) si falta.
+#[cfg(feature = "embed")]
+pub fn offer_install() {
+    if cable().is_some() {
+        return;
+    }
+    let Some(base) = std::env::var_os("LOCALAPPDATA") else { return };
+    let dir = std::path::PathBuf::from(base).join("MiCamara");
+    let declined = dir.join("sin-microfono");
+    if declined.exists() {
+        return;
+    }
+    let wants = crate::ui::ask(
+        "¿Querés usar también el micrófono del teléfono?\n\n\
+         Hace falta VB-CABLE, un programa de VB-Audio (www.vb-cable.com). \
+         Es gratuito y se sostiene con donaciones.\n\n\
+         Si aceptás, en la ventana que se abre tocá \"Install Driver\".",
+    );
+    let _ = std::fs::create_dir_all(&dir);
+    if !wants {
+        let _ = std::fs::write(declined, "");
+        return;
+    }
+    match install() {
+        Ok(()) => crate::ui::info(
+            "Reiniciá la PC para terminar de instalar el micrófono.\n\n\
+             Después, si no escuchás nada en la PC, volvé a elegir tus parlantes en Windows.",
+        ),
+        Err(e) => crate::ui::error(&format!("No pude instalar VB-CABLE: {e}")),
+    }
+}
+
+#[cfg(feature = "embed")]
+fn install() -> Result<(), Box<dyn std::error::Error>> {
+    use std::os::windows::process::CommandExt;
+
+    const PACK: &[u8] = include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/dist/vbcable.zip"));
+    const RUN: &str = "$ErrorActionPreference = 'Stop'; \
+        Expand-Archive -LiteralPath (Join-Path $env:DIR 'vbcable.zip') -DestinationPath $env:DIR -Force; \
+        Start-Process (Join-Path $env:DIR 'VBCABLE_Setup_x64.exe') -WorkingDirectory $env:DIR -Verb RunAs -Wait";
+
+    let dir = std::env::temp_dir().join("micamara-vbcable");
+    std::fs::create_dir_all(&dir)?;
+    std::fs::write(dir.join("vbcable.zip"), PACK)?;
+    let status = std::process::Command::new("powershell.exe")
+        .args(["-NoProfile", "-Command", RUN])
+        .env("DIR", &dir)
+        .creation_flags(0x0800_0000) // sin consola
+        .status()?;
+    if !status.success() {
+        return Err("se canceló o falló el instalador".into());
+    }
+    Ok(())
+}
+
 pub struct Speaker {
     device: HWAVEOUT,
     // En cajas: Windows necesita que las direcciones no cambien.
@@ -17,15 +88,7 @@ impl Speaker {
     /// None si VB-CABLE no está instalado o no se puede abrir.
     pub fn open() -> Option<Self> {
         unsafe {
-            let id = (0..waveOutGetNumDevs()).find(|&id| {
-                let mut caps = WAVEOUTCAPSW::default();
-                let size = std::mem::size_of::<WAVEOUTCAPSW>() as u32;
-                if waveOutGetDevCapsW(id as usize, &mut caps, size) != 0 {
-                    return false;
-                }
-                let name = caps.szPname;
-                String::from_utf16_lossy(&name).starts_with("CABLE Input")
-            })?;
+            let id = cable()?;
             let format = WAVEFORMATEX {
                 wFormatTag: 1, // PCM
                 nChannels: 1,

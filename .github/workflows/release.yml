@@ -29,6 +29,13 @@ jobs:
           New-Item -ItemType Directory -Force dist | Out-Null
           Copy-Item $dll.FullName dist\softcam.dll
 
+      - name: Descargar VB-CABLE (sin modificar, de VB-Audio)
+        run: |
+          Invoke-WebRequest "https://download.vb-audio.com/Download_CABLE/VBCABLE_Driver_Pack46.zip" -OutFile dist\vbcable.zip
+          Expand-Archive dist\vbcable.zip -DestinationPath vbcheck
+          $firma = Get-AuthenticodeSignature vbcheck\VBCABLE_Setup_x64.exe
+          if ($firma.Status -ne "Valid") { throw "El instalador de VB-CABLE no tiene una firma valida" }
+
       - name: Compilar la app
         env:
           RUSTFLAGS: -C target-feature=+crt-static

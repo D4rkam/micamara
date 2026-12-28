@@ -1,4 +1,4 @@
-# MiCamara (vibecodeado)
+# MiCamara
 
 Usá tu celular Android como webcam en Windows, a través de la red Wi-Fi.
 
@@ -16,10 +16,14 @@ Si Windows SmartScreen muestra una advertencia, es porque el ejecutable no está
 
 ## Micrófono (opcional)
 
-1. Instalá [VB-CABLE](https://vb-audio.com/Cable/) en la PC y reiniciala.
-2. En Windows, comprobá que tu salida de audio predeterminada no haya pasado a ser CABLE.
-3. En la app del teléfono, activá **Micrófono** y transmití.
+1. Al abrir `micamara.exe`, aceptá instalar el micrófono y tocá **Install Driver**.
+2. Reiniciá la PC.
+3. En la app del teléfono, activá **Micrófono**.
 4. En Discord, elegí **CABLE Output** como micrófono.
+
+El micrófono usa [VB-CABLE](https://www.vb-cable.com), de VB-Audio, incluido sin modificar. Es donationware: si te sirve, podés apoyar a sus autores en su sitio.
+
+Si dijiste que no y cambiaste de idea, borrá el archivo `%LOCALAPPDATA%\MiCamara\sin-microfono`.
 
 ## Uso
 

@@ -59,6 +59,19 @@ pub fn error(text: &str) {
     }
 }
 
+pub fn info(text: &str) {
+    unsafe {
+        MessageBoxW(None, &HSTRING::from(text), w!("MiCamara"), MB_ICONINFORMATION);
+    }
+}
+
+/// Pregunta de sí o no.
+pub fn ask(text: &str) -> bool {
+    unsafe {
+        MessageBoxW(None, &HSTRING::from(text), w!("MiCamara"), MB_YESNO | MB_ICONQUESTION) == IDYES
+    }
+}
+
 /// Crea la ventana, lanza `worker` en otro hilo y atiende mensajes hasta "Salir".
 pub fn run(ip: String, code: qrcode::QrCode, worker: impl FnOnce() + Send + 'static) -> Result<()> {
     let _ = QR.set((ip, code));

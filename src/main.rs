@@ -62,6 +62,7 @@ fn serve(listener: TcpListener) -> Result<(), Box<dyn Error>> {
         .and_then(|t| SIZES.into_iter().find(|(_, h)| h.to_string() == t.trim()))
         .unwrap_or((1280, 720));
     let mut camera: Output = Some((open_camera(saved)?, saved));
+    audio::offer_install();
 
     for stream in listener.incoming() {
         if let Err(e) = receive(stream?, &mut camera) {
