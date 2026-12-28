@@ -34,6 +34,7 @@ class MainActivity : Activity() {
 
     @Volatile private var camera: CameraControl? = null
     @Volatile private var front = true
+    @Volatile private var mic = false
     private var height = 720
     private var targetFps = 30
     private lateinit var speed: TextView
@@ -97,6 +98,16 @@ class MainActivity : Activity() {
                 worker = thread { stream(host) }
             }
         }
+        mic = prefs.getBoolean("mic", false)
+        val micSwitch = Switch(this).apply {
+            text = "Micrófono"; setTextColor(Color.WHITE); isChecked = mic
+        }
+        micSwitch.setOnCheckedChangeListener { _, on ->
+            mic = on
+            prefs.edit().putBoolean("mic", on).apply()
+            if (on && checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED)
+                requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 2)
+        }
         preview = SurfaceView(this).apply { holder.setFixedSize(640, 360) }
         front = prefs.getBoolean("front", true)
         val flip = Button(this).apply { text = "Cambiar cámara" }
@@ -131,7 +142,7 @@ class MainActivity : Activity() {
                 addView(rate, LinearLayout.LayoutParams(0, dp(48), 1f))
             })
             addView(button, LinearLayout.LayoutParams(-1, dp(48)))
-            addView(scan); addView(flip); addView(eco)
+            addView(micSwitch); addView(scan); addView(flip); addView(eco)
             addView(status)
         }
         speed = stat(panel, "Envío")
@@ -165,6 +176,39 @@ class MainActivity : Activity() {
 
     override fun onStop() { super.onStop(); running = false }
 
+    /** Manda audio en bloques de 20 ms mientras el micrófono esté activado. */
+    @SuppressLint("MissingPermission")
+    private fun record(out: DataOutputStream) {
+        val chunk = ByteArray(1920)
+        var input: AudioRecord? = null
+        try {
+            while (running) {
+                if (!mic || checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                    // Se libera para que Android apague el indicador de micrófono.
+                    input?.release(); input = null
+                    Thread.sleep(100)
+                    continue
+                }
+                val source = input ?: AudioRecord(
+                    MediaRecorder.AudioSource.VOICE_COMMUNICATION, 48000,
+                    AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT,
+                    maxOf(AudioRecord.getMinBufferSize(48000, AudioFormat.CHANNEL_IN_MONO,
+                        AudioFormat.ENCODING_PCM_16BIT), chunk.size * 2)
+                ).also { input = it; it.startRecording() }
+                val n = source.read(chunk, 0, chunk.size)
+                check(n > 0) { "no pude leer el micrófono" }
+                synchronized(out) {
+                    out.writeInt(n or Int.MIN_VALUE)
+                    out.write(chunk, 0, n)
+                }
+            }
+        } catch (e: Exception) {
+            if (running) runOnUiThread { Toast.makeText(this, "Micrófono: ${e.message}", Toast.LENGTH_LONG).show() }
+        } finally {
+            input?.release()
+        }
+    }
+
     @SuppressLint("MissingPermission")
     private fun stream(host: String) {
         val handler = Handler(HandlerThread("camara").apply { start() }.looper)
@@ -176,7 +220,7 @@ class MainActivity : Activity() {
                 val out = DataOutputStream(socket.getOutputStream())
                 val width = height * 16 / 9
                 val base = when (height) { 360 -> 1_500_000; 720 -> 4_000_000; else -> 8_000_000 }
-                out.writeBytes("MCv1")
+                out.writeBytes("MCv2")
                 out.writeShort(width)
                 out.writeShort(height)
                 val format = MediaFormat.createVideoFormat("video/avc", width, height).apply {
@@ -224,8 +268,11 @@ class MainActivity : Activity() {
                         while (running) {
                             // Sin cuadros (en pausa) se envía un paquete vacío para seguir conectados.
                             val data = queue.poll(500, TimeUnit.MILLISECONDS) ?: ByteArray(0)
-                            out.writeInt(data.size)
-                            out.write(data)
+                            // El audio usa la misma conexión desde otro hilo.
+                            synchronized(out) {
+                                out.writeInt(data.size)
+                                out.write(data)
+                            }
                             sent.addAndGet(data.size + 4L)
                         }
                     } catch (e: Exception) {
@@ -233,6 +280,7 @@ class MainActivity : Activity() {
                         running = false
                     }
                 }
+                val recorder = thread { record(out) }
                 var dropped = 0
                 var frames = 0
                 var waitKey = false
@@ -275,6 +323,7 @@ class MainActivity : Activity() {
                 }
                 socket.close()
                 sender.join(500)
+                recorder.join(500)
             }
         } catch (e: Exception) {
             runOnUiThread { Toast.makeText(this, "Error: ${e.message}", Toast.LENGTH_LONG).show() }

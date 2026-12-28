@@ -1,6 +1,7 @@
 // Sin consola: es una aplicación de ventana.
 #![windows_subsystem = "windows"]
 
+mod audio;
 mod decoder;
 mod softcam;
 mod ui;
@@ -80,7 +81,7 @@ fn receive(mut stream: TcpStream, output: &mut Output) -> Result<(), Box<dyn Err
         u16::from_be_bytes([hello[4], hello[5]]) as usize,
         u16::from_be_bytes([hello[6], hello[7]]) as usize,
     );
-    if &hello[..4] != b"MCv1" || !SIZES.contains(&size) {
+    if !matches!(&hello[..4], b"MCv1" | b"MCv2") || !SIZES.contains(&size) {
         ui::show();
         return Err("versión de la app incompatible: actualizá el APK".into());
     }
@@ -95,6 +96,13 @@ fn receive(mut stream: TcpStream, output: &mut Output) -> Result<(), Box<dyn Err
     let mut frame = vec![0u8; size.0 * size.1 * 3];
     let mut packet = Vec::new();
     let mut in_use = None;
+    // MCv2 agrega audio; las apps viejas (MCv1) siguen funcionando.
+    let mut speaker = if &hello[..4] == b"MCv2" { audio::Speaker::open() } else { None };
+    let mic = match (&hello[..4] == b"MCv2", speaker.is_some()) {
+        (false, _) => "",
+        (true, true) => " Micrófono: CABLE Output.",
+        (true, false) => " Para el micrófono instalá VB-CABLE.",
+    };
     let gpu = if decoder.gpu { "placa de video" } else { "procesador" };
     let note = if changed {
         ui::show();
@@ -102,6 +110,7 @@ fn receive(mut stream: TcpStream, output: &mut Output) -> Result<(), Box<dyn Err
     } else {
         format!("{}p, decodifica: {gpu}", size.1)
     };
+    let note = format!("{}.{mic}", note.trim_end_matches('.'));
     loop {
         // Se avisa al teléfono solo cuando cambia.
         let now = camera.is_connected();
@@ -113,7 +122,10 @@ fn receive(mut stream: TcpStream, output: &mut Output) -> Result<(), Box<dyn Err
         }
         let mut len = [0u8; 4];
         stream.read_exact(&mut len)?;
-        let len = u32::from_be_bytes(len) as usize;
+        let len = u32::from_be_bytes(len);
+        // El bit más alto marca un paquete de audio.
+        let is_audio = len & 0x8000_0000 != 0;
+        let len = (len & 0x7FFF_FFFF) as usize;
         if len > 4_000_000 {
             return Err("paquete inválido".into());
         }
@@ -122,6 +134,12 @@ fn receive(mut stream: TcpStream, output: &mut Output) -> Result<(), Box<dyn Err
         }
         packet.resize(len, 0);
         stream.read_exact(&mut packet)?;
+        if is_audio {
+            if let Some(speaker) = &mut speaker {
+                speaker.play(&packet);
+            }
+            continue;
+        }
         if decoder.decode(&packet, &mut frame, camera.is_connected())? {
             camera.send(&frame);
         }

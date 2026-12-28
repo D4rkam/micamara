@@ -14,6 +14,13 @@ Descargá de [Releases](../../releases) `micamara.exe` (PC) y `micamara.apk` (te
 
 Si Windows SmartScreen muestra una advertencia, es porque el ejecutable no está firmado.
 
+## Micrófono (opcional)
+
+1. Instalá [VB-CABLE](https://vb-audio.com/Cable/) en la PC y reiniciala.
+2. En Windows, comprobá que tu salida de audio predeterminada no haya pasado a ser CABLE.
+3. En la app del teléfono, activá **Micrófono** y transmití.
+4. En Discord, elegí **CABLE Output** como micrófono.
+
 ## Uso
 
 - La franja de la ventana indica el estado: gris (esperando), verde (teléfono conectado) o roja (cámara en uso).
