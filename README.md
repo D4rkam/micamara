@@ -1,4 +1,4 @@
-# MiCamara
+# MiCamara (vibecodeado)
 
 Usá tu celular Android como webcam en Windows, a través de la red Wi-Fi.
 
