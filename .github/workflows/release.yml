@@ -1,0 +1,58 @@
+name: Release
+on:
+  release:
+    types: [published]
+permissions:
+  contents: write
+env:
+  GH_TOKEN: ${{ github.token }}
+  TAG: ${{ github.event.release.tag_name }}
+jobs:
+  exe:
+    runs-on: windows-latest
+    env:
+      SOFTCAM: 35349254167528884873e41c0b7e6b1939c74d26
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Compilar softcam
+        run: |
+          Invoke-WebRequest "https://github.com/tshino/softcam/archive/$env:SOFTCAM.zip" -OutFile softcam.zip
+          Expand-Archive softcam.zip -DestinationPath vendor
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $msbuild = & $vswhere -latest -products * -find "MSBuild\**\Bin\MSBuild.exe" | Select-Object -First 1
+          $version = & $vswhere -latest -products * -property installationVersion
+          $toolset = if ($version -like "18.*") { "v145" } else { "v143" }
+          & $msbuild "vendor\softcam-$env:SOFTCAM\softcam.sln" /t:softcam /p:Configuration=Release /p:Platform=x64 /p:PlatformToolset=$toolset /m /v:minimal
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $dll = Get-ChildItem vendor -Recurse -Filter softcam.dll | Select-Object -First 1
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item $dll.FullName dist\softcam.dll
+
+      - name: Compilar la app
+        env:
+          RUSTFLAGS: -C target-feature=+crt-static
+        run: cargo build --release --features embed
+
+      - name: Adjuntar a la release
+        run: |
+          Copy-Item "vendor\softcam-$env:SOFTCAM\LICENSE" LICENSE-softcam.txt
+          gh release upload $env:TAG target\release\micamara.exe LICENSE-softcam.txt --clobber
+
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v6
+      - name: Compilar
+        working-directory: android
+        run: |
+          if [ -f gradlew ]; then bash gradlew assembleDebug; else gradle assembleDebug; fi
+      - name: Adjuntar a la release
+        run: |
+          cp "$(find android -path '*outputs/apk/debug/*.apk' | head -n 1)" micamara.apk
+          gh release upload "$TAG" micamara.apk --clobber
